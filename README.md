@@ -12,7 +12,9 @@ The tool is deliberately local: evaluation commands run in isolated git worktree
 python3 -m pip install -e ".[dev]"
 ```
 
-Python 3.11+ is required. Runtime dependencies are the standard library plus a working `git`.
+Python 3.11+ is required. Runtime dependencies are `git` plus Tree-sitter grammars for JavaScript, TypeScript, and Python (`tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`, `tree-sitter-python`). Those packages installed cleanly as wheels in typical CPython environments and are declared as core dependencies so `--strategy auto` can AST-splice without extras.
+
+The same packages are also available as the optional extra `diff-splice[ast]`. If Tree-sitter is unavailable, Python files still splice through the standard-library `ast` module; JavaScript and TypeScript AST fallback then stays disabled and crossover keeps the historical three-way merge result.
 
 ## Commands
 
@@ -43,7 +45,29 @@ Parents are applied in memory, then spliced:
 - disjoint and adjacent edits combine by deterministic three-way merge;
 - overlapping edits go through `--resolver deterministic` (default `--conflict-strategy three-way`) or `--resolver ollama --ollama-url http://127.0.0.1:11434`.
 
-Every hybrid is scored in a fresh worktree. `--metric-direction` may be `higher` or `lower`. `--protect` rejects any candidate that touches a frozen path.
+`--strategy` controls how a conflicted single file is handled:
+
+- `auto` (default): try the line-level three-way merge first. If `git merge-file` reports conflicts and the path ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, or `.py`, fall back to AST/symbol-level splicing.
+- `three-way`: keep the historical behaviour and reject the hybrid when the line-level merge conflicts.
+- `ast`: splice supported files by top-level symbol even when three-way merge would have succeeded.
+
+AST-aware splicing parses the base and both parents into top-level symbols: functions, classes, exported `const` / `let` / `var` bindings, imports, CommonJS/ES export lists, and the remaining top-level statements. Unchanged formatting and trivia stay attached to their symbols. When parent A edits symbol X and parent B edits symbol Y, or either parent adds a new helper, both edits are written into the hybrid. When both parents edit the same symbol, `diff-splice` first tries a per-symbol three-way merge; if that still conflicts, it emits a bounded set of symbol-level hybrid combinations (prefer A, prefer B, and the small cartesian product) and keeps the best candidate that passes the test/metric harness. Candidates that fail syntax validation are discarded, so a hybrid never ships with broken JavaScript, TypeScript, or Python.
+
+`--conflict-strategy fail|ours|theirs` remains an explicit override and does not trigger the AST fallback.
+
+Every hybrid is scored in a fresh worktree. `--metric-direction` may be `higher` or `lower`. `--protect` rejects any candidate that touches a frozen path. The JSON report keeps the original fields and adds `strategy` (`three-way` or `ast-splice`), `symbol_notes`, and `hybrid_candidates`.
+
+Example: two parents edit different functions in `confidence.js` and each appends a helper. Line-level merge conflicts at the insertion point; `--strategy auto` still builds a hybrid:
+
+```bash
+diff-splice crossover \
+  --repo . \
+  --base HEAD \
+  --strategy auto \
+  --test-cmd 'node test_confidence.js' \
+  --metric-cmd 'node metric.js' \
+  parent-a.diff parent-b.diff
+```
 
 ### Ablate
 

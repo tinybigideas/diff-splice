@@ -11,7 +11,7 @@ from diff_splice.models import UnifiedDiff
 from diff_splice.parser import parse_diff_file
 from diff_splice.protect import ProtectedPathError, assert_unprotected
 from diff_splice.resolver import ConflictResolver, build_resolver
-from diff_splice.splice import SpliceOutcome, splice_diffs
+from diff_splice.splice import SpliceOutcome, SpliceStrategy, splice_diffs
 
 
 @dataclass
@@ -24,8 +24,11 @@ class CrossoverResult:
     winner_metric: float | None
     winner_patch: str
     notes: list[str] = field(default_factory=list)
+    hybrid_candidates: list[EvalResult] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
+        strategy = "three-way" if self.splice is None else self.splice.strategy
+        symbol_notes = [] if self.splice is None else self.splice.symbol_notes
         return {
             "base": self.base_eval.as_dict(),
             "parents": [item.as_dict() for item in self.parent_evals],
@@ -36,6 +39,9 @@ class CrossoverResult:
             "resolutions": [] if self.splice is None else self.splice.resolutions,
             "unresolved": [] if self.splice is None else self.splice.unresolved,
             "overlapping_pairs": 0 if self.splice is None else self.splice.overlapping_pairs,
+            "strategy": strategy,
+            "symbol_notes": symbol_notes,
+            "hybrid_candidates": [item.as_dict() for item in self.hybrid_candidates],
         }
 
 
@@ -48,6 +54,7 @@ def crossover_diffs(
     parents: list[UnifiedDiff],
     *,
     resolver: ConflictResolver | None = None,
+    strategy: SpliceStrategy = "auto",
 ) -> CrossoverResult:
     if len(parents) < 2:
         raise ValueError("crossover requires at least two parent diffs")
@@ -93,8 +100,15 @@ def crossover_diffs(
 
     splice: SpliceOutcome | None
     hybrid_eval: EvalResult | None
+    hybrid_candidates: list[EvalResult] = []
     try:
-        splice = splice_diffs(base_files, parents, resolver, protect=config.protect)
+        splice = splice_diffs(
+            base_files,
+            parents,
+            resolver,
+            protect=config.protect,
+            strategy=strategy,
+        )
     except ProtectedPathError as exc:
         splice = None
         hybrid_eval = EvalResult(
@@ -123,6 +137,10 @@ def crossover_diffs(
                 splice.patch_text,
                 label="hybrid",
                 touched_paths=_touched(splice),
+            )
+            hybrid_candidates.append(hybrid_eval)
+            splice, hybrid_eval = _prefer_best_hybrid(
+                config, splice, hybrid_eval, hybrid_candidates
             )
 
     winner_label = "base"
@@ -153,7 +171,42 @@ def crossover_diffs(
         winner_metric=winner_metric,
         winner_patch=winner_patch,
         notes=notes,
+        hybrid_candidates=hybrid_candidates,
     )
+
+
+def _prefer_best_hybrid(
+    config: EvalConfig,
+    splice: SpliceOutcome,
+    hybrid_eval: EvalResult,
+    hybrid_candidates: list[EvalResult],
+) -> tuple[SpliceOutcome, EvalResult]:
+    best_splice = splice
+    best_eval = hybrid_eval
+    for index, alternative in enumerate(splice.alternatives, start=1):
+        evaluation = evaluate_diff(
+            config,
+            alternative.patch_text,
+            label=f"hybrid-{index}",
+            touched_paths=_touched(alternative),
+        )
+        hybrid_candidates.append(evaluation)
+        if not evaluation.eligible or evaluation.metric is None:
+            continue
+        if (
+            not best_eval.eligible
+            or best_eval.metric is None
+            or better(evaluation.metric, best_eval.metric, config.metric_direction)
+        ):
+            best_eval = evaluation
+            best_splice = alternative
+    if best_splice is not splice:
+        best_splice.alternatives = [
+            item for item in [splice, *splice.alternatives] if item is not best_splice
+        ]
+        best_splice.strategy = splice.strategy
+        best_splice.symbol_notes = splice.symbol_notes
+    return best_splice, best_eval
 
 
 def _touched(splice: SpliceOutcome) -> list[str]:

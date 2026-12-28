@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -138,6 +140,7 @@ def evaluate_diff(
                     metric=None,
                     rejected_reason=str(exc),
                 )
+            _clear_pycache(worktree)
             guard_passed = True
             guard_output = ""
             if config.guard_cmd:
@@ -220,7 +223,21 @@ def evaluate_base(config: EvalConfig) -> EvalResult:
     return evaluate_diff(config, "", label="base")
 
 
+def _clear_pycache(root: Path) -> None:
+    """Remove leftover bytecode caches so scoring cannot import a stale module."""
+    for cache_dir in list(root.rglob("__pycache__")):
+        if cache_dir.is_dir():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+
+
+def _child_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
 def _run_cmd(command: str, cwd: Path, timeout: float) -> subprocess.CompletedProcess[str]:
+    _clear_pycache(cwd)
     return subprocess.run(
         command,
         cwd=cwd,
@@ -229,4 +246,5 @@ def _run_cmd(command: str, cwd: Path, timeout: float) -> subprocess.CompletedPro
         text=True,
         capture_output=True,
         timeout=timeout,
+        env=_child_env(),
     )

@@ -6,6 +6,8 @@ Overnight RSI loops with 14B–30B coding models often leave a bank of independe
 
 The tool is deliberately local: evaluation commands run in isolated git worktrees, and optional conflict resolution can call a local Ollama HTTP endpoint (`11434` / `11435`). No cloud API is required.
 
+Evaluation clears candidate `__pycache__` directories and sets `PYTHONDONTWRITEBYTECODE=1` so same-second, same-size edits cannot score stale bytecode.
+
 ## Install
 
 ```bash

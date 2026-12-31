@@ -30,6 +30,8 @@ class Resolution:
     strategy: str
     unresolved: bool
     detail: str
+    alternatives: tuple[str, ...] = ()
+    symbol_notes: tuple[str, ...] = ()
 
 
 class ConflictResolver(Protocol):
@@ -195,9 +197,7 @@ def _build_prompt(conflict: FileConflict) -> str:
 
 def _ollama_generate(url: str, model: str, prompt: str, timeout: float) -> str:
     endpoint = f"{url}/api/generate"
-    payload = json.dumps(
-        {"model": model, "prompt": prompt, "stream": False}
-    ).encode("utf-8")
+    payload = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
     request = urllib.request.Request(
         endpoint,
         data=payload,

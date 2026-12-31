@@ -36,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "Evolutionary diff crossover and hunk-by-hunk ablation for local coding runs."
         ),
     )
-    parser.add_argument("--version", action="version", version="diff-splice 0.1.0")
+    parser.add_argument("--version", action="version", version="diff-splice 0.2.0")
     sub = parser.add_subparsers(dest="command", required=True)
 
     inspect = sub.add_parser("inspect", help="Parse diffs and classify hunk pairs")
@@ -95,6 +95,15 @@ def _add_eval_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--ollama-model", default="llama3.2")
     parser.add_argument("--ollama-timeout", type=float, default=60.0)
+    parser.add_argument(
+        "--strategy",
+        choices=("auto", "three-way", "ast"),
+        default="auto",
+        help=(
+            "Hybrid splice strategy: auto tries three-way merge and falls back to "
+            "AST-aware splicing on conflict for JS/TS/Python files"
+        ),
+    )
 
 
 def _eval_config(args: argparse.Namespace) -> EvalConfig:
@@ -138,7 +147,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 def _cmd_crossover(args: argparse.Namespace) -> int:
     config = _eval_config(args)
     parents = load_diffs(args.diffs)
-    result = crossover_diffs(config, parents, resolver=_resolver(args))
+    result = crossover_diffs(config, parents, resolver=_resolver(args), strategy=args.strategy)
     args.out.mkdir(parents=True, exist_ok=True)
     write_json(args.out / "crossover.json", result.as_dict())
     if result.winner_patch:
@@ -184,6 +193,7 @@ def _cmd_evolve(args: argparse.Namespace) -> int:
         diffs,
         resolver=_resolver(args),
         ablate_winners=not args.no_ablate,
+        strategy=args.strategy,
     )
     args.out.mkdir(parents=True, exist_ok=True)
     write_json(args.out / "ledger.json", result.ledger)

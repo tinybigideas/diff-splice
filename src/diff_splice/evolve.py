@@ -14,6 +14,7 @@ from diff_splice.models import UnifiedDiff
 from diff_splice.parser import parse_diff_file, parse_unified_diff
 from diff_splice.protect import ProtectedPathError, assert_unprotected
 from diff_splice.resolver import ConflictResolver, build_resolver
+from diff_splice.splice import SpliceStrategy
 
 
 @dataclass
@@ -80,6 +81,7 @@ def evolve_bank(
     *,
     resolver: ConflictResolver | None = None,
     ablate_winners: bool = True,
+    strategy: SpliceStrategy = "auto",
 ) -> EvolveResult:
     resolver = resolver or build_resolver("deterministic")
     parent_evals: list[EvalResult] = []
@@ -132,7 +134,7 @@ def evolve_bank(
             counts = graph.counts()
             compatible = counts["disjoint"] + counts["adjacent"] > 0 or counts["overlapping"] > 0
             # Always attempt a splice; overlapping pairs go through the resolver.
-            result = crossover_diffs(config, [left, right], resolver=resolver)
+            result = crossover_diffs(config, [left, right], resolver=resolver, strategy=strategy)
             hybrid_metric = None if result.hybrid_eval is None else result.hybrid_eval.metric
             notes = "; ".join(result.notes)
             pairs.append(
@@ -154,9 +156,7 @@ def evolve_bank(
                 and result.winner_label == "hybrid"
                 and (
                     winner_metric is None
-                    or better(
-                        result.hybrid_eval.metric, winner_metric, config.metric_direction
-                    )
+                    or better(result.hybrid_eval.metric, winner_metric, config.metric_direction)
                 )
             ):
                 winner_label = f"hybrid:{left.source}+{right.source}"
@@ -181,9 +181,7 @@ def evolve_bank(
             and ablation.minimal_eval.metric is not None
             and (
                 winner_metric is None
-                or not _worse(
-                    ablation.minimal_eval.metric, winner_metric, config.metric_direction
-                )
+                or not _worse(ablation.minimal_eval.metric, winner_metric, config.metric_direction)
             )
         ):
             winner_patch = ablation.minimal_patch
